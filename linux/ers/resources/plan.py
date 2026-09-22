@@ -482,81 +482,76 @@ class PlanResource:
         return item.get("id", "-"), item.get("status", "-"), item.get("type", "-")
 
     # -- sync ---------------------------------------------------------------
-    def sync(self, *names):
-        """Queries the Pure1 API for the latest operation on each plan
-        and updates the local state files (last_plan_run_ops.json and
-        last_plan_ops.json) to match — useful when operations were
-        kicked off outside the CLI (e.g. via the GUI), or when the
-        state file was lost/wiped."""
-        ers = self._ers
-        resolve_names = list(names) if names else None
+    def sync(self, *names, kind: str = "test"):
+        """Queries the Pure1 failover operations endpoint for the latest
+        operation (test or prod) on each plan and updates the local
+        state files (last_plan_run_ops.json and last_plan_ops.json) —
+        useful when operations were kicked off outside the CLI (e.g.
+        via the GUI), or when the state file was lost/wiped.
 
-        if not resolve_names:
-            # No names given — sync ALL known plans
+        kind is 'test' or 'prod'."""
+        ers = self._ers
+
+        if names:
+            resolved = self._resolve(list(names))
+            matched, not_found = resolved
+            if not_found:
+                print(f"Warning: plans not found: {', '.join(not_found)}")
+        else:
+            # No names given — use ALL plans directly from one GET call
+            # (no need to resolve again, this already returns full objects with IDs)
             params = {"deployment_id": ers.deployment_id}
             data = ers.api.get(PLANS_PATH, params=params)
-            all_plans = data.get("items") or []
-            resolve_names = [p["name"] for p in all_plans]
+            matched = data.get("items") or []
 
-        if not resolve_names:
+        if not matched:
             print("No plans found to sync.")
             return
 
-        resolved = self._resolve(resolve_names)
-        matched, not_found = resolved
-        if not_found:
-            print(f"Warning: plans not found: {', '.join(not_found)}")
-        if not matched:
-            print("No matching plans — nothing to sync.")
-            return
+        failover_type = FAILOVER_QUERY_TYPE_MAP[kind]  # TEST or PROD
+        action_name = ACTION_NAME_MAP[kind]             # test_failover or prod_failover
 
-        # Query each operation endpoint for the latest op per plan
-        op_endpoints = [
-            ("failover",    FAILOVER_PATH,   {"TEST": "test_failover", "PROD": "prod_failover"}),
-            ("cleanup",     CLEANUP_PATH,    {"CLEANUP": "cleanup"}),
-            ("promotion",   FB_PROMOTE_PATH, {"PROMOTION": "failback"}),
-        ]
+        ops = {}
+        state = {}
 
-        ops = {}    # plan_name_lower -> {op_id, last_action, plan_id, plan_name}
-        state = {}  # plan_name_lower -> {last_action, last_status, op_id}
-
-        print(f"\nSyncing operation state for {len(matched)} plan(s)...\n")
+        print(f"\nSyncing {kind} failover state for {len(matched)} plan(s)...\n")
         print(f"  {'Plan':<30} {'Action':<20} {'Status':<16} {'Op ID'}")
         print(f"  {'-'*100}")
+
+        # Fetch failover operations — pass ids= with plan IDs when
+        # specific plans are requested (testing whether the endpoint
+        # filters by plan ID or operation ID).
+        all_ops = []
+        try:
+            params = {"offset": 0, "limit": 300,
+                      "deployment_id": ers.deployment_id,
+                      "failover_type": failover_type}
+            if names:
+                params["ids"] = ",".join(p["id"] for p in matched)
+            result = ers.api.get(FAILOVER_PATH, params=params)
+            all_ops = result.get("items") or []
+        except Exception:
+            pass
 
         for plan in matched:
             plan_id = plan["id"]
             plan_name = plan["name"]
             key = plan_name.lower()
 
-            best_op = None
-            best_action = None
-            best_time = -1
-
-            for label, path, type_map in op_endpoints:
-                try:
-                    params = {"offset": 0, "limit": 5,
-                              "deployment_id": ers.deployment_id,
-                              "recovery_plan_id": plan_id}
-                    result = ers.api.get(path, params=params)
-                    for item in (result.get("items") or []):
-                        created = item.get("created_at") or 0
-                        if created > best_time:
-                            op_type = item.get("type", "")
-                            best_time = created
-                            best_op = item
-                            best_action = type_map.get(op_type, label)
-                except Exception:
-                    pass  # endpoint may return empty for plans that never ran this action
+            # Filter to operations for this plan (client-side)
+            plan_ops = [op for op in all_ops
+                        if op.get("recovery_plan", {}).get("id") == plan_id
+                        or op.get("recovery_plan_id") == plan_id]
+            best_op = max(plan_ops, key=lambda i: i.get("created_at", 0)) if plan_ops else None
 
             if best_op:
                 op_id = best_op.get("id", "-")
                 status = best_op.get("status", "UNKNOWN")
-                ops[key] = {"op_id": op_id, "last_action": best_action,
+                ops[key] = {"op_id": op_id, "last_action": action_name,
                             "plan_id": plan_id, "plan_name": plan_name}
-                state[key] = {"last_action": best_action, "last_status": status,
+                state[key] = {"last_action": action_name, "last_status": status,
                               "op_id": op_id}
-                print(f"  {plan_name:<30} {best_action:<20} {status:<16} {op_id}")
+                print(f"  {plan_name:<30} {action_name:<20} {status:<16} {op_id}")
             else:
                 print(f"  {plan_name:<30} {'(no operations)':<20}")
 

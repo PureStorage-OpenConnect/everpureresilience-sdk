@@ -106,8 +106,8 @@ examples:
 
   other
   ers-cli --monitor group|plan --names group1,plan1
-  ers-cli --monitor plan --sync                        # sync ALL plans from Pure1 API
-  ers-cli --monitor plan --sync --names plan1,plan2    # sync specific plans
+  ers-cli --monitor plan --sync test                        # sync test failover state for ALL plans
+  ers-cli --monitor plan --sync prod --names plan1,plan2    # sync prod failover state for specific plans
   ers-cli --profile staging --list groups
 """
 
@@ -246,11 +246,10 @@ def main():
                               "run and --plan failover/cleanup/failback. Without it, the "
                               "command just kicks off and returns the op ID(s); monitor "
                               "separately with --monitor group|plan.")
-    parser.add_argument("--sync", action="store_true",
-                         help="With --monitor plan: query Pure1 for the latest operation "
-                              "per plan and update the local state files, instead of "
-                              "reading from a prior kickoff. Useful when operations were "
-                              "started outside the CLI.")
+    parser.add_argument("--sync", choices=["test", "prod"], metavar="test|prod",
+                         help="With --monitor plan: query Pure1 for the latest failover "
+                              "operation (test or prod) per plan and update the local state "
+                              "files, instead of reading from a prior kickoff.")
 
     args = parser.parse_args()
 
@@ -441,7 +440,7 @@ def main():
             e.group.monitor(*names, interval=args.interval, max_polls=args.max_polls)
         elif resource == "plan":
             if args.sync:
-                e.plan.sync(*names)
+                e.plan.sync(*names, kind=args.sync)
             else:
                 e.plan.monitor(*names, interval=args.interval, max_polls=args.max_polls)
         else:

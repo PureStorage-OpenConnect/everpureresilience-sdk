@@ -4,17 +4,17 @@
   "generated_at": "2026-07-15T14:30:00Z",
   "vms": [
     {
-      "name": "my-vm-01",
+      "name": "vm-1",
       "networks": {
-        "site-01": ["vm-net-01"],
-        "site-02": ["vm-net-02"]
+        "prod-site": ["prod-vlan-01"],
+        "drdc-site": ["drdc-vlan-01"]
       }
     },
     {
-      "name": "my-vm-02",
+      "name": "vm-2",
       "networks": {
-        "site-01": ["vm-net-03", "vm-net-04"],
-        "site-02": ["vm-net-05", "vm-net-06"]
+        "prod-site": ["prod-vlan-01", "prod-vlan-02"],
+        "drdc-site": ["drdc-vlan-01", "drdc-vlan-02"]
       }
     }
   ]
