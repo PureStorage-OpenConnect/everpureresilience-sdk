@@ -4,88 +4,78 @@
 function Sync-ErsPlan {
     <#
     .SYNOPSIS
-        Queries Pure1 for the latest operation on each plan and updates
-        the local state files — useful when operations were kicked off
-        outside this module (e.g. via the GUI), or when state was lost.
+        Queries Pure1 for the latest failover operation (test or prod) on
+        each plan and updates the local state files.
     .EXAMPLE
-        Sync-ErsPlan -ErsInstance $Ers
+        Sync-ErsPlan -ErsInstance $Ers -Kind Test
     .EXAMPLE
-        Sync-ErsPlan -ErsInstance $Ers -Name plan1, plan2
+        Sync-ErsPlan -ErsInstance $Ers -Kind Prod -Name plan1, plan2
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ErsInstance]$ErsInstance,
+        [Parameter(Mandatory)][ValidateSet('Test','Prod')][string]$Kind,
         [string[]]$Name
     )
 
     if ($Name -and $Name.Count -gt 0) {
-        $resolveNames = $Name
+        $resolved = Resolve-ErsPlans -ErsInstance $ErsInstance -Names $Name
+        if ($resolved.NotFound.Count -gt 0) {
+            Write-Warning "Plans not found: $($resolved.NotFound -join ', ')"
+        }
+        $matched = $resolved.Matched
     } else {
-        $allPlans = @(Invoke-ErsApiGetAll -ErsInstance $ErsInstance `
+        # No names given — use ALL plans directly from one GET call
+        $matched = @(Invoke-ErsApiGetAll -ErsInstance $ErsInstance `
             -Path (Get-ErsPlansPath) `
             -BaseParams @{ deployment_id = $ErsInstance.DeploymentId })
-        $resolveNames = @($allPlans | ForEach-Object { $_.name })
     }
 
-    if ($resolveNames.Count -eq 0) {
+    if ($matched.Count -eq 0) {
         Write-Host 'No plans found to sync.'
         return
     }
 
-    $resolved = Resolve-ErsPlans -ErsInstance $ErsInstance -Names $resolveNames
-    if ($resolved.NotFound.Count -gt 0) {
-        Write-Warning "Plans not found: $($resolved.NotFound -join ', ')"
-    }
-    if ($resolved.Matched.Count -eq 0) {
-        Write-Host 'No matching plans — nothing to sync.'
-        return
-    }
-
-    $opEndpoints = @(
-        @{ Label = 'failover';  Path = Get-ErsFailoverPath;  TypeMap = @{ TEST = 'test_failover'; PROD = 'prod_failover' } }
-        @{ Label = 'cleanup';   Path = Get-ErsCleanupPath;   TypeMap = @{ CLEANUP = 'cleanup' } }
-        @{ Label = 'promotion'; Path = Get-ErsFbPromotePath;  TypeMap = @{ PROMOTION = 'failback' } }
-    )
+    $failoverTypeMap = @{ Test = 'TEST'; Prod = 'PROD' }
+    $actionNameMap   = @{ Test = 'test_failover'; Prod = 'prod_failover' }
+    $failoverType = $failoverTypeMap[$Kind]
+    $actionName   = $actionNameMap[$Kind]
 
     $ops   = @{}
     $state = @{}
 
-    Write-Host "`nSyncing operation state for $($resolved.Matched.Count) plan(s)...`n"
+    Write-Host "`nSyncing $($Kind.ToLower()) failover state for $($matched.Count) plan(s)...`n"
     Write-Host ("  {0,-30} {1,-20} {2,-16} {3}" -f 'Plan', 'Action', 'Status', 'Op ID')
     Write-Host ("  " + ('-' * 100))
 
-    foreach ($plan in $resolved.Matched) {
+    # Fetch failover operations — no server-side plan filter available
+    # (ids= is for operation IDs, not plan IDs), so fetch all and
+    # filter client-side by plan ID.
+    $allOps = @()
+    try {
+        $params = @{
+            offset        = 0
+            limit         = 300
+            deployment_id = $ErsInstance.DeploymentId
+            failover_type = $failoverType
+        }
+        $result = Invoke-ErsApiRequest -ErsInstance $ErsInstance `
+            -Method GET -Path (Get-ErsFailoverPath) -QueryParams $params
+        $allOps = @($result.items)
+    } catch {}
+
+    foreach ($plan in $matched) {
         $planId   = $plan.id
         $planName = $plan.name
         $key      = $planName.ToLower()
 
-        $bestOp     = $null
-        $bestAction = $null
-        $bestTime   = -1
-
-        foreach ($ep in $opEndpoints) {
-            try {
-                $params = @{
-                    offset            = 0
-                    limit             = 5
-                    deployment_id     = $ErsInstance.DeploymentId
-                    recovery_plan_id  = $planId
-                }
-                $result = Invoke-ErsApiRequest -ErsInstance $ErsInstance `
-                    -Method GET -Path $ep.Path -QueryParams $params
-                foreach ($item in @($result.items)) {
-                    $created = if ($item.created_at) { $item.created_at } else { 0 }
-                    if ($created -gt $bestTime) {
-                        $opType     = if ($item.type) { $item.type } else { '' }
-                        $bestTime   = $created
-                        $bestOp     = $item
-                        $mapped     = $ep.TypeMap[$opType]
-                        $bestAction = if ($mapped) { $mapped } else { $ep.Label }
-                    }
-                }
-            } catch {
-                # Endpoint may return empty for plans that never ran this action
-            }
+        # Filter to operations for this plan (client-side)
+        $planOps = @($allOps | Where-Object {
+            ($_.recovery_plan.id -eq $planId) -or ($_.recovery_plan_id -eq $planId)
+        })
+        $bestOp = $null
+        if ($planOps.Count -gt 0) {
+            $bestOp = $planOps | Sort-Object { $_.created_at } -Descending | Select-Object -First 1
         }
 
         if ($bestOp) {
@@ -94,16 +84,16 @@ function Sync-ErsPlan {
 
             $ops[$key] = @{
                 op_id       = $opId
-                last_action = $bestAction
+                last_action = $actionName
                 plan_id     = $planId
                 plan_name   = $planName
             }
             $state[$key] = @{
-                last_action = $bestAction
+                last_action = $actionName
                 last_status = $status
                 op_id       = $opId
             }
-            Write-Host ("  {0,-30} {1,-20} {2,-16} {3}" -f $planName, $bestAction, $status, $opId)
+            Write-Host ("  {0,-30} {1,-20} {2,-16} {3}" -f $planName, $actionName, $status, $opId)
         } else {
             Write-Host ("  {0,-30} {1,-20}" -f $planName, '(no operations)')
         }
