@@ -9,7 +9,7 @@ Apache header; `NOTICE` carries the project attribution.
 
 ```bash
 # From a git repo (tag, branch, or commit):
-pip install "git+https://github.com/PureStorage-OpenConnect/everpureresilience-sdk.git@v2.7.0#subdirectory=linux"
+pip install "git+https://github.com/PureStorage-OpenConnect/everpureresilience-sdk.git@v2.8.7#subdirectory=linux"
 
 # Or, once published to a private index (configured in pip.conf / --index-url):
 pip install ers-sdk
