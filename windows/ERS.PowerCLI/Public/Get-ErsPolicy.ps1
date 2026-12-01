@@ -37,7 +37,7 @@ function Get-ErsPolicy {
     }
 
     if ($Details) {
-        $items | Format-List *
+        Write-ErsPolicyDetailed -Items $items
     } else {
         $items | Select-Object id, name, group_count, rpo | Format-Table -AutoSize
     }

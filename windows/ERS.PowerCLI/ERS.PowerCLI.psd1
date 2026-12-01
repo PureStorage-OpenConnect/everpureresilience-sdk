@@ -14,7 +14,7 @@
 
 @{
     RootModule        = 'ERS.PowerCLI.psm1'
-    ModuleVersion      = '2.7.0'
+    ModuleVersion      = '2.8.7'
     GUID               = 'b7e5c9a2-4f1d-4e3a-9c6b-2a8d7f1e5c3b'
     Author             = 'Everpure'
     CompanyName        = 'Everpure'
@@ -28,39 +28,21 @@
         'Register-ErsSite'
 
         'Get-ErsPolicy'
-        'New-ErsPolicy'
-        'Remove-ErsPolicy'
 
         'Get-ErsGroup'
-        'New-ErsGroup'
-        'Remove-ErsGroup'
         'Enable-ErsGroup'
         'Disable-ErsGroup'
         'Invoke-ErsGroupRun'
         'Wait-ErsGroup'
 
         'Get-ErsPlan'
-        'New-ErsPlan'
-        'Remove-ErsPlan'
-        'Add-ErsPlanGroup'
-        'Remove-ErsPlanGroup'
         'Invoke-ErsPlanFailover'
         'Invoke-ErsPlanCleanup'
         'Invoke-ErsPlanFailback'
         'Wait-ErsPlan'
         'Get-ErsPlanSnapshot'
-        'Sync-ErsPlan'
-
-        'Get-ErsVm'
-        'Add-ErsGroupVm'
-        'Remove-ErsGroupVm'
 
         'Get-ErsSite'
-        'New-ErsSiteVM'
-        'Remove-ErsSiteVM'
-        'Test-ErsSiteVM'
-        'Get-ErsSiteNetwork'
-        'Get-ErsSiteFolder'
 
         'Start-ErsVM'
         'Stop-ErsVM'

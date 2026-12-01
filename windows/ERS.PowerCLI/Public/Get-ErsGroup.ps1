@@ -40,7 +40,7 @@ function Get-ErsGroup {
     }
 
     if ($Details) {
-        $items | Format-List *
+        Write-ErsGroupDetailed -Items $items -ErsInstance $ErsInstance
     } else {
         $items | Select-Object id, name, protection_state | Format-Table -AutoSize
     }

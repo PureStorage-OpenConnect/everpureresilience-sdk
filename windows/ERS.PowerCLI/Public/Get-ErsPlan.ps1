@@ -40,7 +40,7 @@ function Get-ErsPlan {
     }
 
     if ($Details) {
-        $items | Format-List *
+        Write-ErsPlanDetailed -Items $items -ErsInstance $ErsInstance
     } else {
         $items | Select-Object id, name, plan_state, recovery_state, is_failback_triggerable | Format-Table -AutoSize
     }

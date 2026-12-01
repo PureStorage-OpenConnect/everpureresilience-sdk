@@ -29,14 +29,10 @@ standard Apache header; `NOTICE` carries the project attribution.
 
 ```powershell
 # From a git repo (tag, branch, or commit) — clone, then:
-
-# Remove the "downloaded from internet" block on all files
-Get-ChildItem -Recurse .\ERS.PowerCLI\*.ps1 | Unblock-File
-
 Import-Module .\ERS.PowerCLI\ERS.PowerCLI.psd1
 
 # Or, once published to the PowerShell Gallery / a private repository:
-Install-Module -Name ERS.PowerCLI -RequiredVersion 2.8.0 -Scope CurrentUser
+Install-Module -Name ERS.PowerCLI -RequiredVersion 2.8.7 -Scope CurrentUser
 Import-Module ERS.PowerCLI
 ```
 
@@ -132,37 +128,221 @@ If a VM has fewer existing NICs than networks configured for it, a new
 `vmxnet3` adapter is created for each missing position (via
 `VCF.PowerCLI`'s `New-NetworkAdapter`).
 
-## 4. Use it as a library
+## 4. Connect & authenticate
 
 ```powershell
 Import-Module ERS.PowerCLI
 
-$Ers = New-ErsInstance                       # reads ~/.ers/config + credentials, auths automatically
-Register-ErsSite -ErsInstance $Ers -Name prod-dc   # connects via VCF.PowerCLI using credentials file
-Register-ErsSite -ErsInstance $Ers -Name dr-dc -VIServer $conn  # or wrap a connection you made yourself
+# Default — reads ~/.ers/config + credentials, auths automatically
+$Ers = New-ErsInstance
 
+# Use a named profile (like --profile in ers-cli)
+$Ers = New-ErsInstance -ProfileName staging
+
+# Override individual settings
+$Ers = New-ErsInstance -BaseUrl https://api.pure1.purestorage.com `
+    -DeploymentId 'c951a9875de48435ea37876a5acf9af83'
+
+# Register vCenter sites (required before site actions)
+Register-ErsSite -ErsInstance $Ers -Name prod-dc      # uses credentials file
+Register-ErsSite -ErsInstance $Ers -Name dr-dc
+
+# Or wrap a connection you made yourself
+$conn = Connect-VIServer vcenter-dr.example.com
+Register-ErsSite -ErsInstance $Ers -Name dr-dc -VIServer $conn
+```
+
+## 5. Command reference & examples
+
+Every `ers-cli` command has a PowerCLI equivalent. The table below
+maps them 1:1. All examples assume `$Ers` was created with
+`New-ErsInstance` and sites were registered with `Register-ErsSite`.
+
+### List resources
+
+```powershell
+# ers-cli --list policies
+Get-ErsPolicy -ErsInstance $Ers
+
+# ers-cli --list policies --details
+Get-ErsPolicy -ErsInstance $Ers -Details
+
+# ers-cli --list groups
 Get-ErsGroup -ErsInstance $Ers
-Invoke-ErsPlanFailover -ErsInstance $Ers -Kind Prod -Name P1
 
-# Direct site actions
-Stop-ErsVM  -ErsSite $Ers.Sites['prod-dc'] -VmsFile vm-list.json
+# ers-cli --list groups --names G1,G2 --details --limit 50
+Get-ErsGroup -ErsInstance $Ers -Name G1, G2 -Details -Limit 50
+
+# ers-cli --list plans
+Get-ErsPlan -ErsInstance $Ers
+
+# ers-cli --list plans --names P1,P2 --details
+Get-ErsPlan -ErsInstance $Ers -Name P1, P2 -Details
+
+# ers-cli --list sites
+Get-ErsSite -ErsInstance $Ers
+
+# ers-cli --list sites --details
+Get-ErsSite -ErsInstance $Ers -Details
+
+# ers-cli --list snapshots --names plan1
+Get-ErsPlanSnapshot -ErsInstance $Ers -Name plan1
+```
+
+### Application groups
+
+```powershell
+# ers-cli --group enable --names group1,group2
+Enable-ErsGroup -ErsInstance $Ers -Name group1, group2
+
+# ers-cli --group disable --names group1,group2
+Disable-ErsGroup -ErsInstance $Ers -Name group1, group2
+
+# ers-cli --group run --names group1,group2    (kick off, return op IDs)
+Invoke-ErsGroupRun -ErsInstance $Ers -Name group1, group2
+
+# ers-cli --group run --names group1,group2 --with-monitor
+Invoke-ErsGroupRun -ErsInstance $Ers -Name group1, group2
+Wait-ErsGroup -ErsInstance $Ers -Name group1, group2
+
+# ers-cli --monitor group --names group1 --interval 10 --max-polls 60
+Wait-ErsGroup -ErsInstance $Ers -Name group1 -IntervalSeconds 10 -MaxPolls 60
+```
+
+### Recovery plans
+
+```powershell
+# ers-cli --plan failover --type test --names plan1,plan2
+Invoke-ErsPlanFailover -ErsInstance $Ers -Kind Test -Name plan1, plan2
+
+# ers-cli --plan failover --type test --names plan1 --with-monitor
+Invoke-ErsPlanFailover -ErsInstance $Ers -Kind Test -Name plan1 `
+    -IntervalSeconds 10 -MaxPolls 30
+
+# ers-cli --plan failover --type prod --names plan1
+Invoke-ErsPlanFailover -ErsInstance $Ers -Kind Prod -Name plan1
+
+# ers-cli --plan cleanup --names plan1
+Invoke-ErsPlanCleanup -ErsInstance $Ers -Name plan1
+
+# ers-cli --plan cleanup --names plan1 --with-monitor
+Invoke-ErsPlanCleanup -ErsInstance $Ers -Name plan1 `
+    -IntervalSeconds 10 -MaxPolls 30
+
+# ers-cli --plan failback --names plan1 --site prod-dc
+Invoke-ErsPlanFailback -ErsInstance $Ers -Name plan1 -Site prod-dc
+
+# ers-cli --plan failback --names plan1 --site prod-dc --with-monitor
+Invoke-ErsPlanFailback -ErsInstance $Ers -Name plan1 -Site prod-dc `
+    -IntervalSeconds 10 -MaxPolls 60
+
+# ers-cli --monitor plan --names plan1 --interval 10 --max-polls 60
+Wait-ErsPlan -ErsInstance $Ers -Name plan1 -IntervalSeconds 10 -MaxPolls 60
+
+# ers-cli --list snapshots --names plan1
+Get-ErsPlanSnapshot -ErsInstance $Ers -Name plan1
+```
+
+### Direct site actions — VM power
+
+```powershell
+# ers-cli --site prod-dc --power off --vms-file vm-list.json
+Stop-ErsVM -ErsSite $Ers.Sites['prod-dc'] -VmsFile vm-list.json
+
+# ers-cli --site prod-dc --power off --names vm1,vm2
+Stop-ErsVM -ErsSite $Ers.Sites['prod-dc'] -Name vm1, vm2
+
+# ers-cli --site prod-dc --power on --vms-file vm-list.json
 Start-ErsVM -ErsSite $Ers.Sites['prod-dc'] -VmsFile vm-list.json
+
+# ers-cli --site prod-dc --power on --names vm1,vm2
+Start-ErsVM -ErsSite $Ers.Sites['prod-dc'] -Name vm1, vm2
+```
+
+### Direct site actions — network
+
+```powershell
+# ers-cli --site dr-dc --connect-networks --vms-file vm-list.json
 Connect-ErsVMNetwork -ErsSite $Ers.Sites['dr-dc'] -VmsFile vm-list.json
+```
+
+### Direct site actions — tags
+
+```powershell
+# ers-cli --site prod-dc --export-tags --vms-file vm-list.json
 Export-ErsTag -ErsSite $Ers.Sites['prod-dc'] -VmsFile vm-list.json
-Import-ErsTag -ErsSite $Ers.Sites['dr-dc'] -VmsFile vm-list.json -Source prod-dc -CreateMissing
 
+# ers-cli --site dr-dc --apply-tags --source prod-dc --vms-file vm-list.json --create-missing-tags
+Import-ErsTag -ErsSite $Ers.Sites['dr-dc'] -VmsFile vm-list.json `
+    -Source prod-dc -CreateMissing
+```
+
+### Managed workflows
+
+```powershell
+# ers-cli --managed failover --from prod-dc --to dr-dc \
+#    --vms-file vm-list.json --group-names G1,G2 --plan-names P1,P2 \
+#    --with-tags --create-missing-tags --dry-run
 Invoke-ErsManagedFailover -ErsInstance $Ers -VmsFile vm-list.json `
-    -GroupName G1, G2 -PlanName P1, P2 -FromSite prod-dc -ToSite dr-dc `
-    -WithNetwork -WithTags -DryRun
+    -GroupName G1, G2 -PlanName P1, P2 `
+    -FromSite prod-dc -ToSite dr-dc `
+    -WithTags -CreateMissingTags -DryRun
 
-# -ToSite doubles as the Pure1 site name for Invoke-ErsPlanFailback —
-# register sites using the same name the site is registered under in Pure1.
+# ers-cli --managed failover --from prod-dc --to dr-dc \
+#    --vms-file vm-list.json --group-names G1,G2 --plan-names P1,P2 \
+#    --with-network --with-tags --create-missing-tags
+Invoke-ErsManagedFailover -ErsInstance $Ers -VmsFile vm-list.json `
+    -GroupName G1, G2 -PlanName P1, P2 `
+    -FromSite prod-dc -ToSite dr-dc `
+    -WithNetwork -WithTags -CreateMissingTags
+
+# ers-cli --managed failback --from dr-dc --to prod-dc \
+#    --vms-file vm-list.json --group-names G1,G2 --plan-names P1,P2
 Invoke-ErsManagedFailback -ErsInstance $Ers -VmsFile vm-list.json `
-    -GroupName G1, G2 -PlanName P1, P2 -FromSite dr-dc -ToSite prod-dc `
+    -GroupName G1, G2 -PlanName P1, P2 `
+    -FromSite dr-dc -ToSite prod-dc `
     -WithNetwork -WithTags -CreateMissingTags
 ```
 
-## 5. System tests
+### CLI-to-PowerCLI quick reference
+
+| ers-cli | ERS.PowerCLI |
+|---------|--------------|
+| `--list policies` | `Get-ErsPolicy` |
+| `--list groups` | `Get-ErsGroup` |
+| `--list plans` | `Get-ErsPlan` |
+| `--list sites` | `Get-ErsSite` |
+| `--list snapshots` | `Get-ErsPlanSnapshot` |
+| `--details` | `-Details` |
+| `--limit 50` | `-Limit 50` |
+| `--names G1,G2` | `-Name G1, G2` |
+| `--group enable` | `Enable-ErsGroup` |
+| `--group disable` | `Disable-ErsGroup` |
+| `--group run` | `Invoke-ErsGroupRun` |
+| `--monitor group` | `Wait-ErsGroup` |
+| `--plan failover --type test` | `Invoke-ErsPlanFailover -Kind Test` |
+| `--plan failover --type prod` | `Invoke-ErsPlanFailover -Kind Prod` |
+| `--plan cleanup` | `Invoke-ErsPlanCleanup` |
+| `--plan failback` | `Invoke-ErsPlanFailback` |
+| `--monitor plan` | `Wait-ErsPlan` |
+| `--site X --power off` | `Stop-ErsVM -ErsSite $Ers.Sites['X']` |
+| `--site X --power on` | `Start-ErsVM -ErsSite $Ers.Sites['X']` |
+| `--site X --connect-networks` | `Connect-ErsVMNetwork -ErsSite $Ers.Sites['X']` |
+| `--site X --export-tags` | `Export-ErsTag -ErsSite $Ers.Sites['X']` |
+| `--site X --apply-tags` | `Import-ErsTag -ErsSite $Ers.Sites['X']` |
+| `--managed failover` | `Invoke-ErsManagedFailover` |
+| `--managed failback` | `Invoke-ErsManagedFailback` |
+| `--profile staging` | `-ProfileName staging` (on `New-ErsInstance`) |
+| `--with-monitor` | `Wait-ErsGroup` / `Wait-ErsPlan` (separate call) |
+| `--interval 10` | `-IntervalSeconds 10` |
+| `--max-polls 60` | `-MaxPolls 60` |
+| `--vms-file vm-list.json` | `-VmsFile vm-list.json` |
+| `--with-network` | `-WithNetwork` |
+| `--with-tags` | `-WithTags` |
+| `--create-missing-tags` | `-CreateMissingTags` |
+| `--dry-run` | `-DryRun` |
+
+## 6. System tests
 
 `Invoke-ErsSystemTest` wraps Pester with three-level, safety-gated
 model:
